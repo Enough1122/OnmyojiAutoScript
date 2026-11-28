@@ -7,7 +7,7 @@ import random
 from datetime import time, datetime, timedelta
 
 from module.logger import logger
-from module.exception import TaskEnd
+from module.exception import TaskEnd, ScriptError
 from module.base.timer import Timer
 
 from tasks.Component.GeneralBattle.general_battle import GeneralBattle
@@ -63,7 +63,12 @@ class ScriptTask(GameUi, GeneralBattle, SwitchSoul, DuelAssets, SwitchOnmyoji):
         self.switch_soul()
         if self.conf.duel_config.switch_enabled:
             self.goto_page(page_onmyodo)
-            self.switch_onmyoji(self.conf.duel_config.switch_onmyoji)
+            # 切换失败只降级，不能让它杀掉脚本进程：2026-11-18 14:09 一次
+            # 「cannot reach the role list」就把整个脚本进程结束了，挂机断 15 分钟。
+            try:
+                self.switch_onmyoji(self.conf.duel_config.switch_onmyoji)
+            except ScriptError as e:
+                logger.warning(f'Switch onmyoji failed, continue with the current onmyoji: {e}')
         self.goto_page(page_duel)
         self.switch_all_soul()
         self.current_score = self.conf.duel_celeb_config.initial_score

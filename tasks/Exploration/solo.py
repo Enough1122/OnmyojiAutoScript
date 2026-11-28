@@ -20,6 +20,16 @@ class SoloExploration(BaseExploration):
     FRIEND_LEAVE_TIMEOUT = 3
     SEARCH_SWIPE_INTERVAL = 1.5
     MAX_SWIPE_COUNT = 2
+    # 未知画面兜底：随机点击能清掉 device 的 60s stuck timer；连点到上限仍不恢复就重生流程。
+    # 2026-11-18 02:25 实测：175 条 Current scene: UNKNOWN 裸 continue 把探索拖停 9 小时。
+    MAX_UNKNOWN_SCENE = 30
+    # 2026-11-18 10:18:43 / 10:24:49 实测：探索章节打完后游戏回到庭院主界面，场景一律判 UNKNOWN，
+    # run_solo 就在庭院里空转随机点击 → 同键 10 连点 → GameTooManyClickError → restart → 再撞。
+    # 连续 UNKNOWN_MAIN_PAGE_LIMIT 次仍判为庭院，说明探索已结束，直接 break 走 post_process 收工。
+    UNKNOWN_MAIN_PAGE_LIMIT = 5
+    # device.py:0229 同键 >=10 次点击即抛 GameTooManyClickError，每 4 次清一次点击记录规避。
+    UNKNOWN_CLICK_CLEAR_EVERY = 4
+    _unknown_scene_cnt: int = 0
     explore_init = False
     swipe_cnt: int = 0
     search_fail_timer: Timer = None
@@ -128,6 +138,8 @@ class SoloExploration(BaseExploration):
             self.screenshot()
             scene = self.get_current_scene()
             logger.info(f'[run_solo] Current scene: {scene.name}')  # TODO 2026.06.22 之后删掉这个刷屏的
+            if scene != Scene.UNKNOWN:
+                self._unknown_scene_cnt = 0
             #
             if scene == Scene.WORLD:
                 self.explore_init = False
@@ -196,6 +208,32 @@ class SoloExploration(BaseExploration):
             elif scene == Scene.BATTLE_PREPARE or scene == Scene.BATTLE_FIGHTING:
                 self.check_take_over_battle(is_screenshot=False, config=self._config.general_battle_config)
             elif scene == Scene.UNKNOWN:
+                # 未知画面（弹窗/剧情/加载/断线）时不能只 continue：不产生点击就清不掉
+                # device 的 60s stuck timer，必然 GameStuckError → restart → 连败顺延。
+                # 先随机点击顶住；连点到上限仍不认场景就重走 pre_process（换御魂/回主界面）。
+                self._unknown_scene_cnt += 1
+
+                # 庭院主界面 = 探索已经结束（章节打完/退出/重登）。这里再怎么点也回不到探索图，
+                # 直接收工让 post_process 正常 set_next_run，避免空转点击把游戏点进 restart 循环。
+                if self._unknown_scene_cnt >= self.UNKNOWN_MAIN_PAGE_LIMIT \
+                        and self.appear(self.I_CHECK_MAIN, threshold=0.6):
+                    logger.info(f'Unknown scene on main page for {self._unknown_scene_cnt} times, '
+                                f'exploration is over, exit solo loop')
+                    self._unknown_scene_cnt = 0
+                    self.device.click_record_clear()
+                    break
+
+                if self._unknown_scene_cnt >= self.MAX_UNKNOWN_SCENE:
+                    logger.warning(f'Unknown scene persisted {self._unknown_scene_cnt} times, recover via pre_process')
+                    self._unknown_scene_cnt = 0
+                    self.device.click_record_clear()
+                    self.pre_process()
+                    continue
+
+                # 同键 10 连点会被判过频（GameTooManyClickError → Game stuck → restart），周期性清记录
+                if self._unknown_scene_cnt % self.UNKNOWN_CLICK_CLEAR_EVERY == 0:
+                    self.device.click_record_clear()
+                self.click(self.C_SAFE_RANDOM, interval=1.5)
                 continue
 
     def run_leader(self):

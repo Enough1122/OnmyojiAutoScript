@@ -79,6 +79,9 @@ class BaseTask(GlobalGameAssets, CostumeBase):
         # 战斗次数相关
         self.current_count = 0  # 战斗次数
         self._boss_mark_flag = False
+        # 幽灵邀请冷却：游戏服维护/异常期间邀请按钮点不掉，超点击上限后冷却期内跳过检测，
+        # 避免「连点→GameTooManyClickError→restart→GotoMain 又遇邀请」的死循环。
+        self._invitation_blocked_until = None
 
     def get_task_name(self) -> str:
         model_task_name = getattr(self.config.model, 'running_task', '')
@@ -105,6 +108,11 @@ class BaseTask(GlobalGameAssets, CostumeBase):
         游戏界面突发异常检测
         :return: 没有出现返回False, 其他True
         """
+        # 幽灵邀请冷却期内直接跳过，避免维护窗口反复触发连点-restart 死循环
+        if self._invitation_blocked_until and datetime.now() < self._invitation_blocked_until:
+            return False
+        self._invitation_blocked_until = None
+
         image = self.device.image
         appear_invitation = self.appear(self.I_G_ACCEPT)
         if not appear_invitation:
@@ -141,12 +149,24 @@ class BaseTask(GlobalGameAssets, CostumeBase):
                 raise ScriptError(f'Unknown friend invitation type: {invite_type}')
         if not click_button:
             raise ScriptError(f'Unknown click button type: {invite_type}')
+        click_count = 0
+        MAX_INVITE_CLICKS = 5  # 低于 device 的 10 连点保护阈值，幽灵邀请点不掉时提前放弃
         while 1:
             self.device.screenshot()
             if not self.appear(target=click_button):
                 logger.info('Deal with invitation done')
                 break
+            if click_count >= MAX_INVITE_CLICKS:
+                # 幽灵邀请（游戏服维护/异常）点不掉：清连点记录+冷却5分钟+放弃，
+                # 防止 10 连点触发 GameTooManyClickError → restart → 又遇邀请 的死循环。
+                logger.warning(f'Invitation still present after {click_count} clicks, '
+                               'block invitation detection for 5 minutes (ghost invitation)')
+                self.device.click_record_clear()
+                self._invitation_blocked_until = datetime.now() + timedelta(minutes=5)
+                self.device.detect_record = detect_record
+                return False
             if self.appear_then_click(click_button, interval=0.8):
+                click_count += 1
                 continue
         # 有的时候长战斗 点击后会取消战斗状态
         self.device.detect_record = detect_record

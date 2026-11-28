@@ -72,10 +72,10 @@ class BestDemonConfig(BaseModel):
     best_demon_gashadokuro: str = Field(default="group,team", description="极荒骷髅御魂")
     best_demon_namazu: str = Field(default="group,team", description="极地震鲇御魂")
     best_demon_oboroguruma: str = Field(default="group,team", description="极胧车御魂")
-    best_demon_nightly_aramitamau: str = Field(default="group,team", description="极夜荒魂御魂")
+    best_demon_nightly_aramitama: str = Field(default="group,team", description="极夜荒魂御魂")
 
     hide_fields = dynamic_hide('best_demon_kiryou_utahime', 'best_demon_oboroguruma',
-                               'best_demon_nightly_aramitamau')
+                               'best_demon_nightly_aramitama')
 
 
 def convert_to_general_battle_config(boss_type: str, demon_battle_conf: 'DemonBattleConfig' = None,
@@ -123,10 +123,10 @@ class BestDemonBattleConfig(BaseModel):
     best_demon_oboroguruma_enable: bool = Field(default=False, description='是否切换极胧车预设')
     best_demon_oboroguruma: str = Field(default="-1,-1", description="极胧车预设")
     best_demon_nightly_aramitama_enable: bool = Field(default=False, description='是否切换极夜荒魂预设')
-    best_demon_nightly_aramitamau: str = Field(default="-1,-1", description="极夜荒魂预设")
+    best_demon_nightly_aramitama: str = Field(default="-1,-1", description="极夜荒魂预设")
 
     hide_fields = dynamic_hide('best_demon_oboroguruma_enable', 'best_demon_oboroguruma',
-                               'best_demon_nightly_aramitama_enable', 'best_demon_nightly_aramitamau')
+                               'best_demon_nightly_aramitama_enable', 'best_demon_nightly_aramitama')
 
 
 class UtilizeScheduler(Scheduler):

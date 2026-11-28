@@ -92,23 +92,14 @@ async def start_script_via_ws(config):
 
 
 def force_adb_screenshot(config):
-    """Force screenshot method to nemu_ipc.
+    """不再强压 screenshot_method（尊重配置里的值）。
 
-    MuMu 15.0 的多虚拟显示下 `screencap -d` 恒返回 56 字节(Status: -2)，
-    不带 -d 只拍到 display 0 桌面；只有 nemu_ipc 能取到游戏画面。
+    2026-11-28 复核：`screencap -p -d <id>` 只回 56 字节，但不带 -d 的默认屏
+    能拿到完整游戏画面，adb.py 的 _screencap_raw 已做 -d 失败回退；
+    硬压 nemu_ipc 会让冷启动把配置改回去，且 display 号变化时报 NemuIpcError。
     """
-    try:
-        r = requests.put(
-            f"{SERVER_URL}/{config}/Script/device/screenshot_method/value",
-            params={"types": "string", "value": "nemu_ipc"},
-            timeout=5
-        )
-        if r.text == "true":
-            log("Forced screenshot method to nemu_ipc ✓")
-            return True
-    except Exception as e:
-        log(f"Failed to set screenshot method: {e}")
-    return False
+    log("screenshot_method left as configured (no forced override)")
+    return True
 
 
 def main(config):

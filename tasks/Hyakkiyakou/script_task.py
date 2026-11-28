@@ -16,7 +16,7 @@ from oashya.tracker import Tracker
 from oashya.labels import label2id, CLASSINDEX as CI, id2name
 from oashya.utils import draw_tracks
 
-from module.exception import TaskEnd
+from module.exception import TaskEnd, ScriptError
 from module.logger import logger
 from module.exception import RequestHumanTakeover
 from tasks.Component.SwitchOnmyoji.switch_onmyoji import SwitchOnmyoji
@@ -126,7 +126,10 @@ class ScriptTask(GameUi, HyaSlave, SwitchOnmyoji):
         self.limit_time: timedelta = timedelta(hours=limit_time.hour, minutes=limit_time.minute,
                                                seconds=limit_time.second)
         self.goto_page(page_onmyodo)
-        self.switch_onmyoji(self._config.hyakkiyakou_config.hya_onmyoji)
+        try:
+            self.switch_onmyoji(self._config.hyakkiyakou_config.hya_onmyoji)
+        except ScriptError as e:
+            logger.warning(f'Switch onmyoji failed, continue with the current onmyoji: {e}')
         self.goto_page(page_hyakkiyakou)
 
         while 1:
@@ -258,7 +261,14 @@ class ScriptTask(GameUi, HyaSlave, SwitchOnmyoji):
         if self._config.hyakkiyakou_config.hya_invite_friend:
             self.invite_friend()
         # start
-        self.ui_click(self.I_HACCESS, self.I_HSTART, interval=2)
+        # 入口点击必须封顶：HYA_HACCESS 点不动时（活动未开/弹窗挡住）原来会无限点，
+        # 10 次必然触发 device.py:0229 的连点保护 → GameTooManyClickError → Game stuck
+        # → 重启游戏 → 再撞，2026-11-18 12:17/12:19 两轮后脚本直接退出，挂机断 72 分钟。
+        # timeout=16 + interval=2 → 最多 8 次点击，并把失败交回 run() 的 _hya_no_enter 计数。
+        if not self.ui_click(self.I_HACCESS, self.I_HSTART, interval=2, timeout=16):
+            logger.warning('Hyakki HACCESS did not open the entry page, skip this round')
+            self.device.click_record_clear()
+            return
         self.wait_until_appear(self.I_HTITLE)
         # 这里改成：在三个候选中选择稀有度最高的作为鬼王
         self._best_boss_button = None

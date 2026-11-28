@@ -204,6 +204,38 @@ class Adb(Connection):
         self._mumu_display_ids_retry_at = 0.0
         self._mumu_display_ids_generation += 1
 
+    def _display_id_from_windows(self):
+        """用窗口列表反查游戏所在的 display id（不依赖窗口焦点）。
+
+        MuMu 15 在 app 重启/切虚拟显示后常出现 mCurrentFocus=null、mFocusedApp=null，
+        此时 `dumpsys window displays` 里两条定位线索全废，`_mumu_display_ids()` 会
+        误判成单屏设备 → `input` 退回 display 0（桌面）→ 所有点击石沉大海。
+        2026-11-18 10:25-10:50 的登录死循环就是这么来的（点「进入游戏」10 次无效）。
+        `dumpsys window windows` 的窗口块自带 mDisplayId，且与焦点无关。
+
+        Returns:
+            int | None: 非 0 的 display id；找不到或只有桌面窗口时给 None（不加 -d）。
+        """
+        try:
+            out = self.adb_shell(['dumpsys', 'window', 'windows'], timeout=self._MUMU_DISPLAY_TIMEOUT)
+        except Exception as e:
+            logger.warning(f'Failed to dump window list for display id: {e}')
+            return None
+        pending = False
+        for line in out.splitlines():
+            if 'Window{' in line:
+                pending = bool(self.package) and self.package in line
+                continue
+            if not pending:
+                continue
+            m = re.search(r'mDisplayId=(\d+)', line)
+            if m:
+                display_id = int(m.group(1))
+                pending = False
+                if display_id != 0:
+                    return display_id
+        return None
+
     def _mumu_display_ids(self):
         """
         Returns:
@@ -253,6 +285,11 @@ class Adb(Connection):
             if display_id is None:
                 display_id = fallback
             if display_id is None:
+                # 焦点全 null 时上两条线索都失效，改按窗口列表反查（2026-11-18 登录死循环根因）
+                display_id = self._display_id_from_windows()
+                if display_id is not None:
+                    logger.info(f'MuMu display resolved from window list: display {display_id} (focus was null)')
+            if display_id is None:
                 if not virtual_display:
                     # Plain single-display device: do not probe on every call.
                     self._mumu_display_ids_retry_at = now + self._MUMU_DISPLAY_RETRY_SEC
@@ -300,78 +337,65 @@ class Adb(Connection):
             cmd += ['-d', str(ids[0])]
         return cmd
 
-    def _nemu_screenshot_for_multi_display(self):
-        """MuMu 15.0 多虚拟显示：adb 截图这条路整体不可用，改走 nemu_ipc。
+    def _screencap_raw(self, extra=None, use_nc=False):
+        """取一帧游戏画面的原始 PNG 字节。
 
-        2026-11-09 实测（MuMuPlayer 15.0-1 / Android 15）：
-        - `screencap -p -d <long_id>` 对任何虚拟屏都只回 56 字节
-          (`Failed to take screenshot. Status: -2`)，就是日志里反复出现的
-          `ImageTruncated: Empty screencap data: 0 bytes`；
-        - `screencap -p` 不带 -d 能出图，但抓的是 display 0 的安卓桌面
-          （launcher），模板一个都匹配不上，任务会一路 Wait too long；
-        - 只有 nemu_ipc（external_renderer_ipc.dll）能拿到游戏画面，
-          实测 6.5ms/帧，比 adb 还快。
+        2026-11-28 实测（MuMu 15.0-1 / Android 15）：`screencap -p -d <id>`
+        对游戏所在虚拟屏只回 56 字节（Failed to take screenshot. Status: -2），
+        而不带 -d 的默认屏能拿到完整 1280x720 游戏画面（互相印证见
+        scratch/oas_adb_nod.png）。旧逻辑因此在每次截图前先试 nemu_ipc，但
+        nemu_ipc 依赖 MuMu 每次重启都会变的 display 号，抓不到就抛
+        NemuIpcError，进而被判卡死、连环重启客户端。
+        这里改为 adb 优先：先按 -d 试一帧，字节数不足再退回默认屏。
+
+        Args:
+            extra (list[str] | None): screencap 的附加参数（如 ['-p']）。
+            use_nc (bool): True 用 adb_shell_nc 通道（DEVICE_OVER_HTTP 部署）。
 
         Returns:
-            np.ndarray | None: 成功返回 BGR 图，失败返回 None 交给原 adb 路径。
+            bytes: PNG 原始数据。
         """
-        try:
-            if not self._mumu_display_ids():
-                return None
-            image = self.screenshot_nemu_ipc()
-            if image is not None and image.shape[0] > 0:
-                return image
-        except Exception as e:
-            logger.warning(f'nemu ipc screenshot for multi-display failed: {e}')
-        return None
+        cmd = ['screencap'] + (extra or [])
+        if use_nc:
+            def run(c):
+                return self.adb_shell_nc(c)
+        else:
+            def run(c):
+                return self.adb_shell(c, stream=True)
+
+        ids = self._mumu_display_ids()
+        if ids:
+            data = run(cmd + ['-d', str(ids[1])])
+            if len(data) >= 500:
+                return data
+            logger.warning(f'screencap -d {ids[1]} returned {len(data)} bytes, retry without -d')
+        return run(cmd)
 
     @retry
     @Config.when(DEVICE_OVER_HTTP=False)
     def screenshot_adb(self):
-        image = self._nemu_screenshot_for_multi_display()
-        if image is not None:
-            return image
-        cmd = ['screencap', '-p']
-        ids = self._mumu_display_ids()
-        if ids:
-            cmd += ['-d', ids[1]]
-        data = self.adb_shell(cmd, stream=True)
+        data = self._screencap_raw(['-p'])
         if len(data) < 500:
-            logger.warning(f'Unexpected screenshot: {data}')
+            logger.warning(f'Unexpected screenshot: {data[:64]}')
 
         return self.__process_screenshot(data)
 
     @retry
     @Config.when(DEVICE_OVER_HTTP=True)
     def screenshot_adb(self):
-        image = self._nemu_screenshot_for_multi_display()
-        if image is not None:
-            return image
-        cmd = ['screencap']
-        ids = self._mumu_display_ids()
-        if ids:
-            cmd += ['-d', ids[1]]
-        data = self.adb_shell(cmd, stream=True)
+        data = self._screencap_raw()
         if len(data) < 500:
-            logger.warning(f'Unexpected screenshot: {data}')
+            logger.warning(f'Unexpected screenshot: {data[:64]}')
 
         return load_screencap(data)
 
     @retry
     def screenshot_adb_nc(self):
-        image = self._nemu_screenshot_for_multi_display()
-        if image is not None:
-            return image
-        cmd = ['screencap']
-        ids = self._mumu_display_ids()
-        if ids:
-            cmd += ['-d', ids[1]]
-        data = self.adb_shell_nc(cmd)
+        data = self._screencap_raw(use_nc=True)
         if len(data) < 500:
-            logger.warning(f'Unexpected screenshot: {data}')
+            logger.warning(f'Unexpected screenshot: {data[:64]}')
 
         return load_screencap(data)
-
     @retry
     def click_adb(self, x, y):
         start = time.time()

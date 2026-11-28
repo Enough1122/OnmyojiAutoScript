@@ -42,6 +42,10 @@ from module.ocr.rpc import ensure_ocr_server_started
 
 
 
+# 连败保护的重试冷却（分钟）。不能用任务自己的 failure_interval：exploration 是 9 小时，
+# 一旦连败就会把探索停到下一轮 9 小时后（2026-11-18 02:25 实测停到 11:25，绘卷 9 小时空档）。
+FAILED_TASK_COOLDOWN_MINUTES = 15
+
 _log_switch_lock = threading.Lock()#线程锁
 
 
@@ -757,7 +761,12 @@ class Script:
                 # 连败不再终止脚本子进程：杀掉进程会让整条挂机停摆。
                 # 按该任务自己的 failure_interval 顺延（server=False，避免 parse_tomorrow_server
                 # 把任务推到明天），清零失败计数后继续调度其它任务。
-                self.config.task_delay(task=task, success=False, server=False)
+                # 冷却封顶：min(任务 failure_interval, now+15min) 由 task_delay 内部取 min，
+                # 这样连败后 15 分钟就重试，而不是按 exploration 的 9 小时停摆。
+                self.config.task_delay(
+                    task=task, success=False, server=False,
+                    target=datetime.now() + timedelta(minutes=FAILED_TASK_COOLDOWN_MINUTES),
+                )
                 self.failure_record[task] = 0
                 del_cached_property(self, 'config')
                 continue

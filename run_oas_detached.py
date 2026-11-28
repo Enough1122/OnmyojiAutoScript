@@ -139,21 +139,12 @@ def main(config):
         return 1
     log("port 22267 ready")
 
-    # 强制 nemu_ipc 截图
-    # MuMu 15.0 多虚拟显示下 `screencap -d <long_id>` 一律返回 56 字节
-    # (Failed to take screenshot. Status: -2)，而 `screencap` 不带 -d 只会拍到
-    # display 0 的安卓桌面。只有 nemu_ipc 能拿到游戏画面（2026-11-09 实测）。
-    try:
-        import requests
-        r = requests.put(
-            f"http://127.0.0.1:{SERVER_PORT}/{config}/Script/device/screenshot_method/value",
-            params={"types": "string", "value": "nemu_ipc"},
-            timeout=5,
-        )
-        log(f"screenshot_method=nemu_ipc -> {r.text}")
-    except Exception as e:
-        log(f"failed to set screenshot method: {e}")
-
+    # 不再强压 screenshot_method。
+    # 2026-11-28 复核：MuMu 15.0-1 上 `screencap -p -d <id>` 仍只回 56 字节，
+    # 但不带 -d 的默认屏能拿到完整 1280x720 游戏画面（module/device/method/adb.py
+    # 的 _screencap_raw 已改为 -d 失败回退默认屏）。硬压 nemu_ipc 会让每次冷启动
+    # 都把配置改回去，且 nemu_ipc 依赖 MuMu 每次重启都变的 display 号，抓不到就
+    # 抛 NemuIpcError 连锁重启。这里改为尊重 config 里的值。
     time.sleep(1)
 
     # 通过 WebSocket 拉起配置实例
