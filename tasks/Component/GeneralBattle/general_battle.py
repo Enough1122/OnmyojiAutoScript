@@ -423,6 +423,10 @@ class GeneralBattle(BattleWait, GeneralBuff):
 
         logger.info("Preset is enable")
         # 点击预设按钮
+        # 必须有出口：极/普通逢魔集结后可能直接开战，此时没有预设面板，
+        # 旧代码这是无上限 while，O_PRESET/O_PRESET_FULL 的 OCR 会空转直到
+        # Wait too long → GameStuckError（2026-11-29 18:41、18:43 两次实测）。
+        preset_timer = Timer(6).start()
         while 1:
             self.screenshot()
 
@@ -431,6 +435,13 @@ class GeneralBattle(BattleWait, GeneralBuff):
             # 首个队伍没有满足5个式神，未出现预设按钮的情况下跳出循环
             if self.appear(self.I_PRESENT_LESS_THAN_5):
                 break
+            # 战斗已经开始（团战界面有挑战人数/我的伤害）就放弃切预设，保命优先
+            if self.is_in_battle_soft() and not self.appear(self.I_PREPARE_HIGHLIGHT):
+                logger.warning("Battle already started, give up switching preset")
+                return
+            if preset_timer.reached():
+                logger.warning("Preset panel not found, give up switching preset")
+                return
             if self.appear_then_click(self.I_PRESET, threshold=0.8, interval=1):
                 continue
             if self.appear_then_click(self.I_PRESET_WIT_NUMBER, threshold=0.8, interval=1):
