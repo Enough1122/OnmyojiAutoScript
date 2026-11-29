@@ -100,6 +100,15 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
         logger.hr('Start boss battle', 1)
 
         def find_boss():
+            # 极·逢魔入口在某些日子不开放(账号条件/当日轮换), 此时地图左下只有普通逢魔按钮。
+            # 原实现直接找极逢魔按钮, 找不到就 GameStuckError 并连环重启客户端(2026-11-29 连挂 4 轮)。
+            # 这里先探测一次, 极按钮缺失但普通按钮在时降级为普通逢魔, 后续队伍/御魂配置也走普通分支。
+            if self.best_demon_enable:
+                self.screenshot()
+                if not self.appear(self.I_DE_BOSS_BEST) and self.appear(self.I_DE_BOSS):
+                    logger.warning('Best demon button not found, fallback to normal demon')
+                    self._force_normal_demon = True
+
             search_button = self.I_DE_BOSS_BEST if self.best_demon_enable else self.I_DE_BOSS
             boss_name = 'best boss' if self.best_demon_enable else 'normal boss'
 
@@ -601,6 +610,8 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
 
     @property
     def best_demon_enable(self) -> bool:
+        if getattr(self, '_force_normal_demon', False):
+            return False
         boss_name = BossType(datetime.now().weekday()).name
         return getattr(self.conf.best_demon_boss_config, f'best_demon_{boss_name}_select', False)
 
