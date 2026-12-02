@@ -279,3 +279,4 @@ data/frog_oas/
 # Local working notes (not for upstream)
 *.bak-*
 crash_reason.txt
+.workbuddy
