@@ -205,6 +205,33 @@ def remove_prefix(s, prefix):
     return s[len(prefix):] if s.startswith(prefix) else s
 
 
+def strip_before_png(data):
+    """切掉 screencap 输出里 PNG 之前的杂音前缀。
+
+    2026-12-02 实测（MuMu 15.0-1 / Android 15，三条 display 并存）：
+    不带 -d 的 `screencap -p` 会在 stdout **前面**垫一条 347 字节的
+    ``[Warning] Multiple displays were found, but no display id was
+    specified! ...``，后面才是 ``\\x89PNG``。cv2.imdecode 见到前缀直接返回
+    None → ``OSError: cannot load screenshot``（17:53–17:55、12-01 05:17
+    两次 RequestHumanTakeover 的真因，与 adb 端口/adbd 掉线无关）。而
+    ``screencap -p -d 0`` 只回 56 字节 ``Failed to take screenshot``，
+    所以只能剥前缀，不能改用 -d 0。旧代码只处理 ``WARNING`` 开头与
+    ``long long=8 fun*=10`` 两种前缀，认不出 ``[Warning]``。
+
+    Args:
+        data (bytes): screencap 原始 stdout。
+
+    Returns:
+        bytes: 从 PNG 文件头开始的数据；找不到 PNG 头时原样返回。
+    """
+    if not isinstance(data, (bytes, bytearray)):
+        return data
+    index = data.find(b'\x89PNG\r\n\x1a\n')
+    if index > 0:
+        return bytes(data[index:])
+    return data
+
+
 def remove_shell_warning(s):
     """
     Remove warnings from shell

@@ -12,7 +12,7 @@ from module.device.connection import Connection
 from module.device.method.emulator_rescue import emulator_rescue
 from module.device.method.minitouch import smooth_path
 from module.device.method.utils import (RETRY_TRIES, retry_sleep, remove_prefix, handle_adb_error,
-                                        ImageTruncated, PackageNotInstalled)
+                                        ImageTruncated, PackageNotInstalled, strip_before_png)
 from module.exception import RequestHumanTakeover, ScriptError, EmulatorNotRunningError
 from module.logger import logger
 
@@ -367,9 +367,9 @@ class Adb(Connection):
         if ids:
             data = run(cmd + ['-d', str(ids[1])])
             if len(data) >= 500:
-                return data
+                return strip_before_png(data)
             logger.warning(f'screencap -d {ids[1]} returned {len(data)} bytes, retry without -d')
-        return run(cmd)
+        return strip_before_png(run(cmd))
 
     @retry
     @Config.when(DEVICE_OVER_HTTP=False)
