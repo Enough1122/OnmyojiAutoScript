@@ -190,6 +190,8 @@ class Adb(Connection):
     _mumu_display_ids_at = 0.0
     _mumu_display_ids_retry_at = 0.0
     _mumu_display_ids_generation = 0
+    # None=未测过, True=该 display 的 -d 可用, False=恒回 56 字节,别再试
+    _screencap_dash_d_ok = None
     _MUMU_DISPLAY_RETRY_SEC = 20
     _MUMU_DISPLAY_TIMEOUT = 3
     # 缓存寿命。MuMu 每次重启/reflow 虚拟显示都会换 display id —— 2026-11-09 一天内
@@ -203,6 +205,8 @@ class Adb(Connection):
         self._mumu_display_ids_at = 0.0
         self._mumu_display_ids_retry_at = 0.0
         self._mumu_display_ids_generation += 1
+        # display 号变了 = 实例重启过，-d 是否可用要重新测
+        self._screencap_dash_d_ok = None
 
     def _display_id_from_windows(self):
         """用窗口列表反查游戏所在的 display id（不依赖窗口焦点）。
@@ -364,11 +368,18 @@ class Adb(Connection):
                 return self.adb_shell(c, stream=True)
 
         ids = self._mumu_display_ids()
-        if ids:
+        # 2026-12-02 实测：MuMu 15 上 `screencap -p -d <long_id>` 对游戏虚拟屏
+        # 恒回 56 字节（Failed to take screenshot. Status: -2），每次都要白跑
+        # 一次 adb 往返再回退不带 -d（0.5 秒/帧，19:20 一分钟就打了 58 次）。
+        # 记下探测结果，同一 display 代内不再重试 -d。
+        if ids and self._screencap_dash_d_ok is not False:
             data = run(cmd + ['-d', str(ids[1])])
             if len(data) >= 500:
+                self._screencap_dash_d_ok = True
                 return strip_before_png(data)
-            logger.warning(f'screencap -d {ids[1]} returned {len(data)} bytes, retry without -d')
+            self._screencap_dash_d_ok = False
+            logger.warning(f'screencap -d {ids[1]} returned {len(data)} bytes, '
+                           f'skip -d for this session and retry without -d')
         return strip_before_png(run(cmd))
 
     @retry
