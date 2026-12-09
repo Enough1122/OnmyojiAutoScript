@@ -785,15 +785,19 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, BondlingBattle, SwitchSoul,
            任务被当成成功结束，实际一场战斗都没打（2026-10-31 21:39 实机复现）。
         正确做法：点一次后等按钮真正消失（=已进入追踪/战斗），最多等 25 秒再决定补点。
         """
-        for _ in range(2):
+        count = 0
+        while 1:
             self.screenshot()
-            if not self.appear(self.I_BF_SEARSH):
+            if count >= 3:
+                return False
+            if not self.appear(self.I_BF_SEARSH) and not self.appear(self.I_RALLY_LATER):
                 return True
             if self.appear_then_click(self.I_UI_CONFIRM, interval=1):
                 continue
             if self.appear_then_click(self.I_UI_CONFIRM_SAMLL, interval=1):
                 continue
             self.click(self.I_BF_SEARSH)
+            count += 1
             if self._wait_search_start():
                 return True
         return False
